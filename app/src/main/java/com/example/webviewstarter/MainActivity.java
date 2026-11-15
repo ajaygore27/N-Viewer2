@@ -25,7 +25,7 @@ import java.util.List;
 public class MainActivity extends Activity {
 
     // Use a website you own or are authorized to package.
-    private static final String START_URL = "https://netmirror.plus/";
+    private static final String START_URL = "https://netmirror.gold";
 
     // Popup / ad domains to block.
     // Add new popup domains here as they appear.
