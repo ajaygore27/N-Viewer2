@@ -1,12 +1,12 @@
 package com.example.webviewstarter;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.SharedPreferences;
+import android.content.Intent;
 import android.os.Bundle;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.net.Uri;
-import android.view.KeyEvent;
+import android.view.Gravity;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
@@ -14,80 +14,25 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ProgressBar;
-import android.widget.Toast;
 
 public class MainActivity extends Activity {
 
-    // Default start URL, used only on the very first launch.
-    // After that the URL is stored in preferences and can be
-    // changed at runtime by LONG-PRESSING the back button.
-    private static final String DEFAULT_START_URL =
-            "https://netmirror.plus/";
-
-    private static final String PREFS_NAME = "app_prefs";
-    private static final String KEY_START_URL = "start_url";
-
     private WebView webView;
     private ProgressBar progressBar;
+    private ImageButton settingsButton;
 
-    /** Returns the currently configured start URL. */
-    private String getStartUrl() {
-        SharedPreferences prefs =
-                getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        return prefs.getString(KEY_START_URL, DEFAULT_START_URL);
-    }
-
-    /** Saves a new start URL so it survives app restarts. */
-    private void setStartUrl(String url) {
-        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .edit()
-                .putString(KEY_START_URL, url)
-                .apply();
-    }
-
-    /** Shows a dialog letting the user type any address. */
-    private void showUrlDialog() {
-        final EditText input = new EditText(this);
-        input.setText(getStartUrl());
-        input.setSelection(input.getText().length());
-        input.setHint("https://example.com/");
-
-        new AlertDialog.Builder(this)
-                .setTitle("Change start address")
-                .setView(input)
-                .setPositiveButton("Load", (dialog, which) -> {
-                    String url = input.getText().toString().trim();
-
-                    if (url.isEmpty()) {
-                        Toast.makeText(this, "Address is empty",
-                                Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-
-                    if (!url.startsWith("http://")
-                            && !url.startsWith("https://")) {
-                        url = "https://" + url;
-                    }
-
-                    setStartUrl(url);
-
-                    if (webView != null) {
-                        webView.loadUrl(url);
-                    }
-
-                    Toast.makeText(this, "Saved: " + url,
-                            Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
+    // Keeps track of the URL currently loaded, so we can
+    // detect a change made in Settings and reload.
+    private String currentUrl;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        currentUrl = UrlStore.getStartUrl(this);
 
         FrameLayout layout = new FrameLayout(this);
 
@@ -106,6 +51,27 @@ public class MainActivity extends Activity {
                 new FrameLayout.LayoutParams(-1, 5);
 
         layout.addView(progressBar, params);
+
+        // Small gear button, top-right corner, opens Settings.
+        settingsButton = new ImageButton(this);
+        settingsButton.setImageResource(
+                android.R.drawable.ic_menu_preferences);
+        settingsButton.setBackgroundColor(Color.TRANSPARENT);
+
+        int margin = (int) (12
+                * getResources().getDisplayMetrics().density + 0.5f);
+
+        FrameLayout.LayoutParams buttonParams =
+                new FrameLayout.LayoutParams(-2, -2,
+                        Gravity.TOP | Gravity.END);
+
+        buttonParams.setMargins(margin, margin, margin, margin);
+
+        layout.addView(settingsButton, buttonParams);
+
+        settingsButton.setOnClickListener(v ->
+                startActivity(new Intent(
+                        MainActivity.this, SettingsActivity.class)));
 
         setContentView(layout);
 
@@ -218,20 +184,23 @@ public class MainActivity extends Activity {
         });
 
         if (savedInstanceState == null) {
-            webView.loadUrl(getStartUrl());
+            webView.loadUrl(currentUrl);
         } else {
             webView.restoreState(savedInstanceState);
         }
     }
 
-    // Long-press the back button to change the start address.
+    // Coming back from Settings: reload only if the URL changed.
     @Override
-    public boolean onKeyLongPress(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            showUrlDialog();
-            return true;
+    protected void onResume() {
+        super.onResume();
+
+        String url = UrlStore.getStartUrl(this);
+
+        if (webView != null && !url.equals(currentUrl)) {
+            currentUrl = url;
+            webView.loadUrl(url);
         }
-        return super.onKeyLongPress(keyCode, event);
     }
 
     private void popupWebViewCleanup(WebView view) {
