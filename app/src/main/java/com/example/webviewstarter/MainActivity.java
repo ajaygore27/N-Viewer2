@@ -1,13 +1,14 @@
 package com.example.webviewstarter;
 
 import android.app.Activity;
-import android.content.Intent;
-import android.os.Bundle;
-import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.os.Bundle;
+import android.content.Intent;
 import android.net.Uri;
-import android.view.Gravity;
+import android.graphics.Bitmap;
+import android.os.Message;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -15,85 +16,109 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.widget.ImageButton;
 import android.widget.ProgressBar;
+import android.widget.Toast;
+
+import java.util.Arrays;
+import java.util.List;
 
 public class MainActivity extends Activity {
 
+    // Use a website you own or are authorized to package.
+    private static final String START_URL = "https://netmirror.live";
+
+    // Popup / ad domains to block.
+    // Add new popup domains here as they appear.
+    private static final List<String> BLOCKED_DOMAINS = Arrays.asList(
+            "ay267.com",
+            "doubleclick.net",
+            "googlesyndication.com",
+            "adservice.google.com",
+            "amazon-adsystem.com",
+            "adnxs.com",
+            "popads.net",
+            "popcash.net",
+            "onclickads.net",
+            "redirect-ads.com"
+    );
+
+    private FrameLayout rootLayout;
     private WebView webView;
     private ProgressBar progressBar;
-    private ImageButton settingsButton;
 
-    // Keeps track of the URL currently loaded, so we can
-    // detect a change made in Settings and reload.
-    private String currentUrl;
+    // Fullscreen (HTML5 video) state
+    private View fullscreenView;
+    private FrameLayout fullscreenContainer;
+    private WebChromeClient.CustomViewCallback fullscreenCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        currentUrl = UrlStore.getStartUrl(this);
-
-        FrameLayout layout = new FrameLayout(this);
+        rootLayout = new FrameLayout(this);
 
         webView = new WebView(this);
+
         progressBar = new ProgressBar(
-                this, null,
+                this,
+                null,
                 android.R.attr.progressBarStyleHorizontal
         );
 
         progressBar.setMax(100);
 
-        layout.addView(webView,
-                new FrameLayout.LayoutParams(-1, -1));
+        rootLayout.addView(
+                webView,
+                new FrameLayout.LayoutParams(-1, -1)
+        );
 
         FrameLayout.LayoutParams params =
                 new FrameLayout.LayoutParams(-1, 5);
 
-        layout.addView(progressBar, params);
+        rootLayout.addView(progressBar, params);
 
-        // Small gear button, top-right corner, opens Settings.
-        settingsButton = new ImageButton(this);
-        settingsButton.setImageResource(
-                android.R.drawable.ic_menu_preferences);
-        settingsButton.setBackgroundColor(Color.TRANSPARENT);
+        setContentView(rootLayout);
 
-        int margin = (int) (12
-                * getResources().getDisplayMetrics().density + 0.5f);
-
-        FrameLayout.LayoutParams buttonParams =
-                new FrameLayout.LayoutParams(-2, -2,
-                        Gravity.TOP | Gravity.END);
-
-        buttonParams.setMargins(margin, margin, margin, margin);
-
-        layout.addView(settingsButton, buttonParams);
-
-        settingsButton.setOnClickListener(v ->
-                startActivity(new Intent(
-                        MainActivity.this, SettingsActivity.class)));
-
-        setContentView(layout);
-
-        // Cookie support
+        // Cookie settings
         CookieManager cookieManager =
                 CookieManager.getInstance();
 
         cookieManager.setAcceptCookie(true);
-        cookieManager.setAcceptThirdPartyCookies(webView, true);
+        cookieManager.setAcceptThirdPartyCookies(
+                webView, true
+        );
 
-        // WebView settings
+        // Browser settings
         WebSettings settings = webView.getSettings();
+
+        // Spoof a regular Chrome browser User-Agent
+        // so the site doesn't detect WebView and block it.
+        settings.setUserAgentString(
+                "Mozilla/5.0 (Linux; Android 13; Pixel 7) " +
+                "AppleWebKit/537.36 (KHTML, like Gecko) " +
+                "Chrome/120.0.0.0 Mobile Safari/537.36"
+        );
 
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
         settings.setLoadsImagesAutomatically(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
-        settings.setSupportMultipleWindows(true);
+
+        // Never allow popup windows — window.open() calls are
+        // cancelled in onCreateWindow() below.
+        settings.setSupportMultipleWindows(false);
+
+        // Zoom support
         settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+
         settings.setAllowFileAccess(false);
 
+        // Progress bar + fullscreen video support + popup blocking
         webView.setWebChromeClient(new WebChromeClient() {
 
             @Override
@@ -103,57 +128,77 @@ public class MainActivity extends Activity {
                 progressBar.setProgress(progress);
 
                 progressBar.setVisibility(
-                        progress >= 100 ? View.GONE : View.VISIBLE
+                        progress >= 100
+                                ? View.GONE
+                                : View.VISIBLE
                 );
             }
 
-            // Handle links requesting a new window.
+            // Block ALL window.open() popup windows
             @Override
             public boolean onCreateWindow(
                     WebView view,
                     boolean isDialog,
                     boolean isUserGesture,
-                    android.os.Message resultMsg) {
+                    Message resultMsg) {
 
-                if (!isUserGesture) {
-                    return false;
+                return false;
+            }
+
+            // Enter fullscreen video
+            @Override
+            public void onShowCustomView(
+                    View view,
+                    CustomViewCallback callback) {
+
+                if (fullscreenView != null) {
+                    callback.onCustomViewHidden();
+                    return;
                 }
 
-                WebView popupWebView = new WebView(MainActivity.this);
+                fullscreenView = view;
+                fullscreenCallback = callback;
 
-                popupWebView.getSettings().setJavaScriptEnabled(true);
-                popupWebView.getSettings().setDomStorageEnabled(true);
+                fullscreenContainer = new FrameLayout(
+                        MainActivity.this
+                );
+                fullscreenContainer.setBackgroundColor(Color.BLACK);
+                fullscreenContainer.addView(
+                        view,
+                        new FrameLayout.LayoutParams(-1, -1)
+                );
 
-                popupWebView.setWebViewClient(new WebViewClient() {
+                rootLayout.addView(
+                        fullscreenContainer,
+                        new FrameLayout.LayoutParams(-1, -1)
+                );
 
-                    @Override
-                    public boolean shouldOverrideUrlLoading(
-                            WebView view,
-                            WebResourceRequest request) {
+                hideSystemUi();
+            }
 
-                        Uri uri = request.getUrl();
+            // Exit fullscreen video
+            @Override
+            public void onHideCustomView() {
 
-                        if ("https".equalsIgnoreCase(uri.getScheme())
-                                || "http".equalsIgnoreCase(uri.getScheme())) {
+                if (fullscreenView == null) {
+                    return;
+                }
 
-                            webView.loadUrl(uri.toString());
-                        }
+                showSystemUi();
 
-                        popupWebViewCleanup(view);
-                        return true;
-                    }
-                });
+                rootLayout.removeView(fullscreenContainer);
+                fullscreenContainer = null;
+                fullscreenView = null;
 
-                WebView.WebViewTransport transport =
-                        (WebView.WebViewTransport) resultMsg.obj;
-
-                transport.setWebView(popupWebView);
-                resultMsg.sendToTarget();
-
-                return true;
+                if (fullscreenCallback != null) {
+                    fullscreenCallback.onCustomViewHidden();
+                    fullscreenCallback = null;
+                }
             }
         });
 
+        // Navigation handling — block ads/popups, keep everything
+        // else inside this WebView (never external browser)
         webView.setWebViewClient(new WebViewClient() {
 
             @Override
@@ -161,63 +206,183 @@ public class MainActivity extends Activity {
                     WebView view,
                     WebResourceRequest request) {
 
-                String scheme = request.getUrl().getScheme();
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme();
+                String host = uri.getHost();
 
-                return !("https".equalsIgnoreCase(scheme)
-                        || "http".equalsIgnoreCase(scheme));
+                if ("http".equalsIgnoreCase(scheme)
+                        || "https".equalsIgnoreCase(scheme)) {
+
+                    if (host != null) {
+
+                        String lowerHost = host.toLowerCase();
+
+                        // 1. Blocklisted ad/popup domains
+                        for (String blocked : BLOCKED_DOMAINS) {
+
+                            if (lowerHost.equals(blocked)
+                                    || lowerHost.endsWith(
+                                            "." + blocked)) {
+
+                                return true; // cancel
+                            }
+                        }
+
+                        // 2. Block automatic redirects to a
+                        // DIFFERENT host with no user gesture —
+                        // this is how popup chains escape.
+                        if (!request.hasGesture()) {
+
+                            String currentHost = null;
+
+                            if (view.getUrl() != null) {
+                                currentHost = Uri.parse(
+                                        view.getUrl()
+                                ).getHost();
+                            }
+
+                            if (currentHost != null
+                                    && !lowerHost.equalsIgnoreCase(
+                                            currentHost)) {
+
+                                return true; // cancel popup redirect
+                            }
+                        }
+                    }
+
+                    // Load everything else inside the app
+                    return false;
+                }
+
+                // Block intent:// URLs from opening external apps.
+                // Extract the browser_fallback_url if present and
+                // load it inside the WebView instead.
+                if ("intent".equalsIgnoreCase(scheme)) {
+
+                    try {
+                        String fallback = uri.getQueryParameter(
+                                "browser_fallback_url"
+                        );
+
+                        if (fallback != null) {
+
+                            Uri fallbackUri = Uri.parse(fallback);
+
+                            String fbScheme = fallbackUri.getScheme();
+
+                            if ("http".equalsIgnoreCase(fbScheme)
+                                    || "https".equalsIgnoreCase(
+                                            fbScheme)) {
+
+                                view.loadUrl(fallback);
+                            }
+                        }
+
+                    } catch (Exception ignored) {
+                    }
+
+                    return true; // never hand off to external app
+                }
+
+                // All other non-web schemes — do nothing
+                return true;
             }
 
             @Override
             public void onPageStarted(
-                    WebView view, String url, Bitmap favicon) {
+                    WebView view,
+                    String url,
+                    Bitmap favicon) {
 
                 progressBar.setVisibility(View.VISIBLE);
             }
 
             @Override
             public void onPageFinished(
-                    WebView view, String url) {
+                    WebView view,
+                    String url) {
 
                 progressBar.setVisibility(View.GONE);
                 CookieManager.getInstance().flush();
             }
         });
 
+        // Load website
         if (savedInstanceState == null) {
-            webView.loadUrl(currentUrl);
+
+            webView.loadUrl(START_URL);
+
         } else {
+
             webView.restoreState(savedInstanceState);
         }
     }
 
-    // Coming back from Settings: reload only if the URL changed.
-    @Override
-    protected void onResume() {
-        super.onResume();
+    private void hideSystemUi() {
 
-        String url = UrlStore.getStartUrl(this);
+        getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_FULLSCREEN
+        );
 
-        if (webView != null && !url.equals(currentUrl)) {
-            currentUrl = url;
-            webView.loadUrl(url);
-        }
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        );
     }
 
-    private void popupWebViewCleanup(WebView view) {
-        view.stopLoading();
-        view.destroy();
+    private void showSystemUi() {
+
+        getWindow().clearFlags(
+                WindowManager.LayoutParams.FLAG_FULLSCREEN
+        );
+
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_VISIBLE
+        );
     }
 
+    // Android back button
     @Override
     public void onBackPressed() {
 
+        // Exit fullscreen video first
+        if (fullscreenView != null) {
+
+            webView.getWebChromeClient().onHideCustomView();
+            return;
+        }
+
         if (webView != null && webView.canGoBack()) {
+
             webView.goBack();
+
         } else {
+
             super.onBackPressed();
         }
     }
 
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (webView != null) {
+            webView.onPause();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+        }
+    }
+
+    // Save page state
     @Override
     protected void onSaveInstanceState(Bundle outState) {
 
@@ -228,10 +393,12 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(outState);
     }
 
+    // Cleanup
     @Override
     protected void onDestroy() {
 
         if (webView != null) {
+
             webView.stopLoading();
             webView.destroy();
         }
